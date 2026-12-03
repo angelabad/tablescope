@@ -30,4 +30,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/angelabad/fromscope
+        - github.com/angelabad/tablescope

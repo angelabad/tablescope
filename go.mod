@@ -1,4 +1,4 @@
-module github.com/angelabad/fromscope
+module github.com/angelabad/tablescope
 
 go 1.27.0
 
