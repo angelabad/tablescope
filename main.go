@@ -1,4 +1,4 @@
-// Fromscope loads a CSV file and serves it on a web page
+// Tablescope loads a CSV file and serves it on a web page
 // with filters and groupings.
 package main
 

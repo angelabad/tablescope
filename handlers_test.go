@@ -411,8 +411,8 @@ func TestHandleExport(t *testing.T) {
 			if got := rec.Header().Get("Content-Type"); got != "text/csv; charset=utf-8" {
 				t.Errorf("Content-Type = %q, want text/csv; charset=utf-8", got)
 			}
-			if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="fromscope.csv"` {
-				t.Errorf("Content-Disposition = %q, want an attachment named fromscope.csv", got)
+			if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="tablescope.csv"` {
+				t.Errorf("Content-Disposition = %q, want an attachment named tablescope.csv", got)
 			}
 			if got := rec.Body.String(); got != tt.want {
 				t.Errorf("body = %q, want %q", got, tt.want)

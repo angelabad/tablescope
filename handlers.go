@@ -77,7 +77,7 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 	v := s.results(r.URL.Query())
 
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="fromscope.csv"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="tablescope.csv"`)
 
 	t := &Table{Columns: v.Columns, Rows: v.Rows}
 	if err := t.WriteCSV(w); err != nil {
