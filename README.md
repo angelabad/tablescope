@@ -1,21 +1,23 @@
-# fromscope
+# tablescope
 
-A small Go tool to load a specific kind of CSV file and display it on a web
-page with filters and groupings.
+A small Go tool to browse, filter and sort CSV files in your browser.
 
 ## Scope
 
-This is, for now, a **very specific project**: it is built around one
-particular CSV format (repository/branch listings with a `tiene_from` column)
-and the views needed to explore it. It is not meant to be a general-purpose
-CSV viewer yet.
+tablescope aims to be a **general-purpose CSV viewer**: load any CSV file,
+detect its columns and offer search, filters, sorting and grouping on them,
+with an optional configuration file to fine-tune what is detected.
 
-Over time it will probably evolve into a **universal CSV viewer**, able to
-load any CSV and offer filtering and grouping on arbitrary columns.
+It started as a fork of [fromscope](https://github.com/angelabad/fromscope),
+a viewer built for one particular CSV format (repository/branch listings of
+Dockerfile `FROM` lines). The goal is that fromscope's behaviour can be
+reproduced with tablescope and a configuration file.
 
 ## Status
 
-Early development. What works today:
+Early development. **For now tablescope behaves exactly like fromscope**: it
+still expects fromscope's CSV format (see [Expected CSV format](#expected-csv-format)),
+and the generic features are being added step by step. What works today:
 
 - Loading a CSV file with a header row into memory.
 - Dropping rows whose `tiene_from` column is `no`, then hiding that column.
@@ -27,7 +29,15 @@ Early development. What works today:
 
 Planned:
 
-- Support for arbitrary CSV formats.
+- Removing everything specific to fromscope's CSV format.
+- Reading CSV files from any source: UTF-8 BOM, and `,`, `;`, tab or `|`
+  as separator, detected automatically.
+- Detecting each column's type (text, number, date) and whether it gets a
+  text filter or a dropdown.
+- Sorting by type, so `9` comes before `10` and dates are in chronological order.
+- Pagination, for large files.
+- A configuration file to override what is detected: title, separator,
+  column types, filters and labels, hidden columns, excluded rows and grouping.
 
 ## Expected CSV format
 
@@ -49,15 +59,15 @@ app,develop,no
 Requires Go 1.27 or later.
 
 ```sh
-go install github.com/angelabad/fromscope@latest
-fromscope -csv path/to/file.csv
+go install github.com/angelabad/tablescope@latest
+tablescope -csv path/to/file.csv
 ```
 
 Or from a clone of the repository:
 
 ```sh
 go build
-./fromscope -csv path/to/file.csv
+./tablescope -csv path/to/file.csv
 ```
 
 Then open <http://localhost:8080> in your browser.
@@ -72,8 +82,8 @@ Then open <http://localhost:8080> in your browser.
 ### Docker
 
 ```sh
-docker build -t fromscope .
-docker run --rm -p 8080:8080 -v "$PWD/file.csv:/data/data.csv:ro" fromscope
+docker build -t tablescope .
+docker run --rm -p 8080:8080 -v "$PWD/file.csv:/data/data.csv:ro" tablescope
 ```
 
 The image runs as an unprivileged user and reads the CSV from
@@ -82,7 +92,7 @@ The image runs as an unprivileged user and reads the CSV from
 example to read the file from another path:
 
 ```sh
-docker run --rm -p 8080:8080 -v "$PWD:/data:ro" fromscope -csv /data/other.csv
+docker run --rm -p 8080:8080 -v "$PWD:/data:ro" tablescope -csv /data/other.csv
 ```
 
 ### Filtering
@@ -147,7 +157,7 @@ curl 'http://localhost:8080/rows?group=on&q=alpine&sort=repositorio'
 
 The **Export CSV** button downloads the rows exactly as the page shows them:
 filtered, grouped if the switch is on, and in the current order. The file is
-named `fromscope.csv`, has the same columns as the table and starts with a
+named `tablescope.csv`, has the same columns as the table and starts with a
 header line. Cell values are written as they are in the source CSV, and grouped
 `rama` cells keep their branch list (for example `"develop, main"`).
 
@@ -155,7 +165,7 @@ The download is served by `GET /export`, which takes the same query parameters
 as `GET /rows`:
 
 ```sh
-curl -o fromscope.csv 'http://localhost:8080/export?group=on&q=alpine&sort=repositorio&dir=desc'
+curl -o tablescope.csv 'http://localhost:8080/export?group=on&q=alpine&sort=repositorio&dir=desc'
 ```
 
 Without parameters it exports every row in CSV order.
@@ -169,7 +179,7 @@ in your `PATH`.
 make help    # list the available targets
 make fmt     # format the code (fixes most lint issues)
 make check   # run every quality check, the same as CI
-make build   # build the fromscope binary
+make build   # build the tablescope binary
 make css     # rebuild static/app.css after changing classes in templates/
 ```
 
