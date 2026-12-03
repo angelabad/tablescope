@@ -70,13 +70,13 @@ jobs:
       - name: Smoke test
         run: |
           printf '%s\n' \
-            'grupo,repositorio,rama,fichero,imagen,stage,tiene_from' \
-            'g,app,main,Dockerfile,alpine:3.20,build,si' > "$RUNNER_TEMP/data.csv"
+            'name,city,score' \
+            'Ada,London,36' > "$RUNNER_TEMP/data.csv"
           docker run -d --name tablescope -p 8080:8080 \
             -v "$RUNNER_TEMP/data.csv:/data/data.csv:ro" tablescope:ci
           curl -sSf --retry 5 --retry-connrefused --retry-delay 1 \
-            http://localhost:8080/ | grep -q 'alpine:3.20'
-          curl -sSf http://localhost:8080/export | grep -qx 'g,app,main,Dockerfile,alpine:3.20,build'
+            http://localhost:8080/ | grep -q 'London'
+          curl -sSf http://localhost:8080/export | grep -qx 'Ada,London,36'
 
       - name: Logs on failure
         if: failure()

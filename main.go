@@ -1,5 +1,5 @@
 // Tablescope loads a CSV file and serves it on a web page
-// with filters and groupings.
+// with search, filters and sorting.
 package main
 
 import (
@@ -27,18 +27,7 @@ func main() {
 		log.Fatalf("loading CSV: %v", err)
 	}
 
-	dropped, err := table.DropRows(fromColumn, noFromValue)
-	if err != nil {
-		log.Fatalf("dropping rows: %v", err)
-	}
-
-	err = table.DropColumn(fromColumn)
-	if err != nil {
-		log.Fatalf("dropping column: %v", err)
-	}
-
-	log.Printf("loaded %d rows (dropped %d without FROM), columns: %q",
-		len(table.Rows), dropped, table.Columns)
+	log.Printf("loaded %d rows, columns: %q", len(table.Rows), table.Columns)
 
 	srv := &http.Server{
 		Addr:              *addr,

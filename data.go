@@ -17,12 +17,6 @@ type Table struct {
 	Rows    [][]string // each row has len(Columns) cells
 }
 
-// Rows whose fromColumn equals noFromValue are dropped at load time.
-const (
-	fromColumn  = "tiene_from"
-	noFromValue = "no"
-)
-
 // Rows that differ only in groupColumn can be merged into one row
 // that lists its values, joined with groupSeparator.
 const (
