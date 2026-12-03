@@ -7,7 +7,7 @@ GOLANGCI_LINT ?= golangci-lint
 # Override with: make css TAILWIND=/path/to/tailwindcss
 TAILWIND ?= tailwindcss
 
-APP     := fromscope
+APP     := tablescope
 CMD     := .
 
 .DEFAULT_GOAL := help
