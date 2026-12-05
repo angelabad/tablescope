@@ -17,12 +17,8 @@ type Table struct {
 	Rows    [][]string // each row has len(Columns) cells
 }
 
-// Rows that differ only in groupColumn can be merged into one row
-// that lists its values, joined with groupSeparator.
-const (
-	groupColumn    = "rama"
-	groupSeparator = ", "
-)
+// groupSeparator joins the values that Group merges into one cell.
+const groupSeparator = ", "
 
 // dropdownColumns are filtered with a dropdown of their distinct values
 // and an exact match, instead of a free-text "contains" search.

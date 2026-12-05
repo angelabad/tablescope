@@ -58,7 +58,6 @@ func TestHandleIndex(t *testing.T) {
 		`name="q"`,                              // global search
 		`<input type="search" name="f.repo"`,    // text filter for a regular column
 		`<select name="f.rama"`,                 // dropdown for a dropdown column
-		`<input type="checkbox" name="group"`,   // group branches switch
 		`<span id="export"><a href="/export"`,   // export link, every row
 		"<option>develop</option>",              // dropdown values
 		"<option>development</option>",          // dropdown values
@@ -76,8 +75,8 @@ func TestHandleIndex(t *testing.T) {
 	if strings.Contains(body, "aria-sort") {
 		t.Error("full page marks a column as sorted, want CSV order")
 	}
-	if strings.Contains(body, "checked") || strings.Contains(body, "groups from") {
-		t.Error("full page is grouped, want every row")
+	if strings.Contains(body, `name="group"`) {
+		t.Error("full page has a group switch, want none")
 	}
 }
 
@@ -276,9 +275,9 @@ func TestHandleRowsSorted(t *testing.T) {
 	}
 }
 
-// newGroupedTestTable returns a table where the two "app" rows differ
-// only in rama, so they are merged when grouping.
-func newGroupedTestTable() *Table {
+// newExportTestTable returns a table with two "app" rows, to check
+// that sorting by repo keeps their CSV order when exporting.
+func newExportTestTable() *Table {
 	return &Table{
 		Columns: []string{"repo", "rama", "image"},
 		Rows: [][]string{
@@ -286,85 +285,6 @@ func newGroupedTestTable() *Table {
 			{"web", "master", "nginx:1.27"},
 			{"app", "develop", "alpine:3.20"},
 		},
-	}
-}
-
-func TestHandleRowsGrouped(t *testing.T) {
-	tests := []struct {
-		name     string
-		target   string
-		wantRows []string // "repo rama" of every row, in order
-		want     []string
-		notWant  []string
-	}{
-		{
-			name:     "without group every row is shown",
-			target:   "/rows",
-			wantRows: []string{"app master", "web master", "app develop"},
-			want:     []string{">3</span> rows"},
-			notWant:  []string{"groups from"},
-		},
-		{
-			name:     "group merges the branches",
-			target:   "/rows?group=on",
-			wantRows: []string{"app develop, master", "web master"},
-			want:     []string{">2</span> groups from ", ">3</span> rows"},
-		},
-		{
-			name:     "group is applied after the filters",
-			target:   "/rows?group=on&f.rama=develop",
-			wantRows: []string{"app develop"},
-			want:     []string{">1</span> groups from ", ">1</span> of ", ">3</span> rows"},
-		},
-		{
-			name:     "group is applied before sorting",
-			target:   "/rows?group=on&sort=repo&dir=desc",
-			wantRows: []string{"web master", "app develop, master"},
-			want:     []string{">2</span> groups from ", `aria-sort="descending"`},
-		},
-		{
-			name:     "group can be sorted by the merged column",
-			target:   "/rows?group=on&by=rama",
-			wantRows: []string{"app develop, master", "web master"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			rec := serve(t, newGroupedTestTable(), http.MethodGet, tt.target)
-
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
-			}
-			body := rec.Body.String()
-
-			// Each wanted cell must appear after the previous one.
-			rest := body
-			for _, row := range tt.wantRows {
-				repo, rama, _ := strings.Cut(row, " ")
-				for _, cell := range []string{repo, rama} {
-					i := strings.Index(rest, ">"+cell+"</td>")
-					if i == -1 {
-						t.Fatalf("rows are not in order %q: %q not found where expected", tt.wantRows, row)
-					}
-					rest = rest[i+1:]
-				}
-			}
-			if got := strings.Count(body, "<tr class="); got != len(tt.wantRows) {
-				t.Errorf("got %d rows, want %d", got, len(tt.wantRows))
-			}
-
-			for _, want := range tt.want {
-				if !strings.Contains(body, want) {
-					t.Errorf("body does not contain %q", want)
-				}
-			}
-			for _, notWant := range tt.notWant {
-				if strings.Contains(body, notWant) {
-					t.Errorf("body contains %q", notWant)
-				}
-			}
-		})
 	}
 }
 
@@ -390,9 +310,9 @@ func TestHandleExport(t *testing.T) {
 			want:   "repo,rama,image\nweb,master,nginx:1.27\napp,master,alpine:3.20\napp,develop,alpine:3.20\n",
 		},
 		{
-			name:   "grouped and sorted, like /rows",
-			target: "/export?group=on&sort=repo",
-			want:   "repo,rama,image\napp,\"develop, master\",alpine:3.20\nweb,master,nginx:1.27\n",
+			name:   "group is ignored",
+			target: "/export?group=on",
+			want:   "repo,rama,image\napp,master,alpine:3.20\nweb,master,nginx:1.27\napp,develop,alpine:3.20\n",
 		},
 		{
 			name:   "no matches writes only the header",
@@ -403,7 +323,7 @@ func TestHandleExport(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rec := serve(t, newGroupedTestTable(), http.MethodGet, tt.target)
+			rec := serve(t, newExportTestTable(), http.MethodGet, tt.target)
 
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -488,12 +408,12 @@ func TestFilterFromQuery(t *testing.T) {
 // keeps column filters apart from the app parameters, even when a column
 // has the same name as one of them.
 func TestFilterFromQueryColumnNamedLikeAParameter(t *testing.T) {
-	columns := []string{"q", "sort", "group"}
+	columns := []string{"q", "sort", "dir"}
 	query := url.Values{
-		"q":     {"alpine"},
-		"f.q":   {"app"},
-		"sort":  {"q"},
-		"group": {"on"},
+		"q":    {"alpine"},
+		"f.q":  {"app"},
+		"sort": {"q"},
+		"dir":  {"desc"},
 	}
 
 	got := filterFromQuery(query, columns)
@@ -593,13 +513,13 @@ func TestExportURL(t *testing.T) {
 		},
 		{
 			name: "only empty parameters",
-			q:    url.Values{"q": {""}, "f.repo": {""}, "group": {""}},
+			q:    url.Values{"q": {""}, "f.repo": {""}},
 			want: "/export",
 		},
 		{
-			name: "keeps the filters and the group switch",
-			q:    url.Values{"q": {"alpine"}, "f.rama": {"master"}, "f.repo": {""}, "group": {"on"}},
-			want: "/export?f.rama=master&group=on&q=alpine",
+			name: "keeps the filters",
+			q:    url.Values{"q": {"alpine"}, "f.rama": {"master"}, "f.repo": {""}},
+			want: "/export?f.rama=master&q=alpine",
 		},
 		{
 			name:  "uses the resolved order instead of by",

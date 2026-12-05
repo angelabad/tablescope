@@ -65,14 +65,14 @@ func (s *server) handleIndex(w http.ResponseWriter, _ *http.Request) {
 }
 
 // handleRows renders only the rows that match the query parameters,
-// grouped and sorted as they ask, plus the row counter and the header
-// row as out-of-band swaps.
+// sorted as they ask, plus the row counter and the header row as
+// out-of-band swaps.
 func (s *server) handleRows(w http.ResponseWriter, r *http.Request) {
 	render(w, "results.html", s.results(r.URL.Query()))
 }
 
 // handleExport sends the rows that the query parameters ask for as a
-// CSV download, filtered, grouped and sorted like handleRows.
+// CSV download, filtered and sorted like handleRows.
 func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 	v := s.results(r.URL.Query())
 
@@ -87,30 +87,20 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// results returns the view of the rows that q asks for: filtered,
-// grouped if asked, and sorted. It leaves Options empty, since only
-// the full page needs it.
+// results returns the view of the rows that q asks for: filtered
+// and sorted. It leaves Options empty, since only the full page
+// needs it.
 func (s *server) results(q url.Values) view {
 	f := filterFromQuery(q, s.table.Columns)
 	order := sortFromQuery(q, s.table.Columns)
 
-	grouped := q.Get("group") != ""
-
-	rows := s.table.Filter(f)
-	matched := len(rows.Rows)
-
-	if grouped {
-		rows = rows.Group(groupColumn)
-	}
-
-	rows = rows.Sort(order)
+	rows := s.table.Filter(f).Sort(order)
 
 	return view{
 		Columns: rows.Columns,
 		Rows:    rows.Rows,
-		Matched: matched,
+		Matched: len(rows.Rows),
 		Total:   len(s.table.Rows),
-		Grouped: grouped,
 		Sort:    order,
 		Export:  exportURL(q, order),
 	}
@@ -202,9 +192,8 @@ func exportURL(q url.Values, order Sort) string {
 type view struct {
 	Columns []string
 	Rows    [][]string
-	Matched int                 // rows that match the filters, before grouping
+	Matched int                 // rows that match the filters
 	Total   int                 // rows before filtering
-	Grouped bool                // rows are grouped by groupColumn
 	Sort    Sort                // active sort order; the zero value means CSV order
 	Options map[string][]string // dropdown values per column; only the full page uses it
 	Export  string              // URL that downloads the rows as CSV
