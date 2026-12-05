@@ -25,22 +25,12 @@ var tmpl = template.Must(template.ParseFS(assets, "templates/*.html"))
 // Every field is set by newServer and only read afterwards,
 // so it is safe for concurrent requests.
 type server struct {
-	table   *Table
-	options map[string][]string // dropdown values per column
+	table *Table
 }
 
 // newServer returns a server that serves the given table.
-// It computes the dropdown values once, since the table never changes.
 func newServer(t *Table) *server {
-	options := make(map[string][]string)
-
-	for _, col := range dropdownColumns {
-		if values := t.Values(col); values != nil {
-			options[col] = values
-		}
-	}
-
-	return &server{table: t, options: options}
+	return &server{table: t}
 }
 
 // routes returns the HTTP handler with every route registered.
@@ -58,10 +48,7 @@ func (s *server) routes() http.Handler {
 // handleIndex renders the full page: every row of the table plus the
 // search box and the column filters.
 func (s *server) handleIndex(w http.ResponseWriter, _ *http.Request) {
-	v := s.results(nil)
-	v.Options = s.options
-
-	render(w, "index.html", v)
+	render(w, "index.html", s.results(nil))
 }
 
 // handleRows renders only the rows that match the query parameters,
@@ -88,8 +75,7 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 }
 
 // results returns the view of the rows that q asks for: filtered
-// and sorted. It leaves Options empty, since only the full page
-// needs it.
+// and sorted.
 func (s *server) results(q url.Values) view {
 	f := filterFromQuery(q, s.table.Columns)
 	order := sortFromQuery(q, s.table.Columns)
@@ -107,7 +93,8 @@ func (s *server) results(q url.Values) view {
 }
 
 // filterFromQuery builds a Filter from the query parameters: q is the
-// global search, and f. followed by a column name filters that column.
+// global search, and f. followed by a column name filters that column
+// with a case-insensitive substring match.
 func filterFromQuery(q url.Values, columns []string) Filter {
 	f := Filter{
 		Query:    strings.TrimSpace(q.Get("q")),
@@ -118,12 +105,7 @@ func filterFromQuery(q url.Values, columns []string) Filter {
 	for _, col := range columns {
 		v := strings.TrimSpace(q.Get("f." + col))
 
-		switch {
-		case v == "":
-			// not set: no filter for this column.
-		case slices.Contains(dropdownColumns, col):
-			f.Equals[col] = v
-		default:
+		if v != "" {
 			f.Contains[col] = v
 		}
 	}
@@ -192,11 +174,10 @@ func exportURL(q url.Values, order Sort) string {
 type view struct {
 	Columns []string
 	Rows    [][]string
-	Matched int                 // rows that match the filters
-	Total   int                 // rows before filtering
-	Sort    Sort                // active sort order; the zero value means CSV order
-	Options map[string][]string // dropdown values per column; only the full page uses it
-	Export  string              // URL that downloads the rows as CSV
+	Matched int    // rows that match the filters
+	Total   int    // rows before filtering
+	Sort    Sort   // active sort order; the zero value means CSV order
+	Export  string // URL that downloads the rows as CSV
 }
 
 // render executes the named template with data and writes it to w.

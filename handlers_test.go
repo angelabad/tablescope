@@ -11,8 +11,8 @@ import (
 )
 
 // newTestTable returns a small table; one cell contains HTML
-// to check that templates escape it. "rama" is a dropdown column,
-// and "develop"/"development" check that it is an exact match.
+// to check that templates escape it, and "develop"/"development"
+// check that column filters are a substring match.
 func newTestTable() *Table {
 	return &Table{
 		Columns: []string{"repo", "rama", "image"},
@@ -57,10 +57,8 @@ func TestHandleIndex(t *testing.T) {
 		`<form autocomplete="off"`,              // no field state restored on reload
 		`name="q"`,                              // global search
 		`<input type="search" name="f.repo"`,    // text filter for a regular column
-		`<select name="f.rama"`,                 // dropdown for a dropdown column
+		`<input type="search" name="f.rama"`,    // text filter for every column
 		`<span id="export"><a href="/export"`,   // export link, every row
-		"<option>develop</option>",              // dropdown values
-		"<option>development</option>",          // dropdown values
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body does not contain %q", want)
@@ -68,6 +66,9 @@ func TestHandleIndex(t *testing.T) {
 	}
 	if strings.Contains(body, "<script>alert(1)") {
 		t.Error("body contains unescaped HTML from a cell")
+	}
+	if strings.Contains(body, "<select") {
+		t.Error("full page has a dropdown filter, want a text filter for every column")
 	}
 	if strings.Contains(body, "hx-swap-oob") {
 		t.Error("full page contains an out-of-band swap")
@@ -116,10 +117,10 @@ func TestHandleRows(t *testing.T) {
 			notWant: []string{">web</td>", ">api</td>"},
 		},
 		{
-			name:    "dropdown column is an exact match",
+			name:    "every column is a contains match",
 			target:  "/rows?f.rama=develop",
-			want:    []string{">web</td>"},
-			notWant: []string{">app</td>", ">api</td>"},
+			want:    []string{">web</td>", ">api</td>"},
+			notWant: []string{">app</td>"},
 		},
 		{
 			name:    "text column is a trimmed contains match",
@@ -376,8 +377,7 @@ func TestFilterFromQuery(t *testing.T) {
 			},
 			want: Filter{
 				Query:    "alpine",
-				Contains: map[string]string{"repo": "app"},
-				Equals:   map[string]string{"rama": "master"},
+				Contains: map[string]string{"repo": "app", "rama": "master"},
 			},
 		},
 		{
