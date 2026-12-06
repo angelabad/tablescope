@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"embed"
 	"html/template"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -22,18 +22,22 @@ var assets embed.FS
 var tmpl = template.Must(template.ParseFS(assets, "templates/*.html"))
 
 // server holds the state shared by the HTTP handlers.
-// Every field is set by newServer and only read afterwards,
-// so it is safe for concurrent requests.
+// Every field is set by newServer and only read afterwards, and
+// *slog.Logger is safe for concurrent use, so the server is safe
+// for concurrent requests.
 type server struct {
 	table  *Table
-	source string // file name shown in the page header
+	source string       // file name shown in the page header
+	log    *slog.Logger // where handlers log errors; must not be nil
 }
 
 // newServer returns a server that serves the given table. source is
 // the name shown in the page header, usually the base name of the CSV
-// file; it is only displayed, never opened.
-func newServer(t *Table, source string) *server {
-	return &server{table: t, source: source}
+// file; it is only displayed, never opened. logger receives the
+// server's logs and must not be nil; tests that don't check the logs
+// can pass slog.New(slog.DiscardHandler).
+func newServer(t *Table, source string, logger *slog.Logger) *server {
+	return &server{table: t, source: source, log: logger}
 }
 
 // routes returns the HTTP handler with every route registered.
@@ -54,14 +58,14 @@ func (s *server) handleIndex(w http.ResponseWriter, _ *http.Request) {
 	v := s.results(nil)
 	v.Source = s.source
 
-	render(w, "index.html", v)
+	s.render(w, "index.html", v)
 }
 
 // handleRows renders only the rows that match the query parameters,
 // sorted as they ask, plus the row counter and the header row as
 // out-of-band swaps.
 func (s *server) handleRows(w http.ResponseWriter, r *http.Request) {
-	render(w, "results.html", s.results(r.URL.Query()))
+	s.render(w, "results.html", s.results(r.URL.Query()))
 }
 
 // handleExport sends the rows that the query parameters ask for as a
@@ -76,7 +80,7 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 	if err := t.WriteCSV(w); err != nil {
 		// Headers are already sent, so all we can do is log it
 		// (usually the client closed the connection).
-		log.Printf("writing response: %v", err)
+		s.log.Warn("writing response", "err", err)
 	}
 }
 
@@ -190,11 +194,12 @@ type view struct {
 // render executes the named template with data and writes it to w.
 // The output is buffered first, so a template error replies with a
 // clean 500 instead of a half-written page with a 200 status.
-func render(w http.ResponseWriter, name string, data any) {
+// Template errors are logged at Error level and write errors at Warn.
+func (s *server) render(w http.ResponseWriter, name string, data any) {
 	var buf bytes.Buffer
 
 	if err := tmpl.ExecuteTemplate(&buf, name, data); err != nil {
-		log.Printf("rendering %s: %v", name, err)
+		s.log.Error("rendering template", "template", name, "err", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
@@ -204,6 +209,6 @@ func render(w http.ResponseWriter, name string, data any) {
 	if err != nil {
 		// Headers are already sent, so all we can do is log it
 		// (usually the client closed the connection).
-		log.Printf("writing response: %v", err)
+		s.log.Warn("writing response", "err", err)
 	}
 }

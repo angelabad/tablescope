@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +31,7 @@ func serve(t *testing.T, table *Table, method, target string) *httptest.Response
 
 	req := httptest.NewRequestWithContext(t.Context(), method, target, http.NoBody)
 	rec := httptest.NewRecorder()
-	newServer(table, "test.csv").routes().ServeHTTP(rec, req)
+	newServer(table, "test.csv", discardLogger()).routes().ServeHTTP(rec, req)
 
 	return rec
 }
@@ -90,7 +91,7 @@ func TestHandleIndex(t *testing.T) {
 func TestHandleIndexEscapesSource(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
 	rec := httptest.NewRecorder()
-	newServer(newTestTable(), "<b>.csv").routes().ServeHTTP(rec, req)
+	newServer(newTestTable(), "<b>.csv", discardLogger()).routes().ServeHTTP(rec, req)
 
 	body := rec.Body.String()
 	if !strings.Contains(body, "&lt;b&gt;.csv") {
@@ -615,15 +616,36 @@ func TestRoutes(t *testing.T) {
 }
 
 func TestRenderError(t *testing.T) {
+	logger, buf := newBufferLogger(slog.LevelInfo)
+	s := newServer(newTestTable(), "test.csv", logger)
 	rec := httptest.NewRecorder()
 
 	// struct{}{} has no Columns/Rows fields, so executing the template fails.
-	render(rec, "index.html", struct{}{})
+	s.render(rec, "index.html", struct{}{})
 
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
 	}
 	if strings.Contains(rec.Body.String(), "<html") {
 		t.Error("body contains partial HTML; render must buffer before writing")
+	}
+
+	lines := logLines(t, buf)
+	if len(lines) != 1 {
+		t.Fatalf("got %d log lines, want 1: %v", len(lines), lines)
+	}
+
+	line := lines[0]
+	if line["level"] != "ERROR" {
+		t.Errorf("level = %v, want ERROR", line["level"])
+	}
+	if line["msg"] != "rendering template" {
+		t.Errorf("msg = %v, want %q", line["msg"], "rendering template")
+	}
+	if line["template"] != "index.html" {
+		t.Errorf("template = %v, want %q", line["template"], "index.html")
+	}
+	if err, _ := line["err"].(string); err == "" {
+		t.Errorf("err = %v, want a non-empty error message", line["err"])
 	}
 }
