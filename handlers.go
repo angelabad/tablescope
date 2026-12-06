@@ -40,7 +40,8 @@ func newServer(t *Table, source string, logger *slog.Logger) *server {
 	return &server{table: t, source: source, log: logger}
 }
 
-// routes returns the HTTP handler with every route registered.
+// routes returns the HTTP handler with every route registered,
+// wrapped in the access log.
 func (s *server) routes() http.Handler {
 	router := http.NewServeMux()
 
@@ -49,7 +50,7 @@ func (s *server) routes() http.Handler {
 	router.HandleFunc("GET /export", s.handleExport)
 	router.Handle("GET /static/", http.FileServer(http.FS(assets)))
 
-	return router
+	return s.accessLog(router)
 }
 
 // handleIndex renders the full page: every row of the table plus the

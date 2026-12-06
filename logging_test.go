@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -130,5 +132,251 @@ func TestNewLoggerInvalidFormat(t *testing.T) {
 				t.Errorf("newLogger wrote %q", buf.String())
 			}
 		})
+	}
+}
+
+func TestStatusWriter(t *testing.T) {
+	tests := []struct {
+		name       string
+		write      func(w http.ResponseWriter)
+		wantStatus int
+		wantBytes  int
+	}{
+		{
+			name:       "nothing written",
+			write:      func(http.ResponseWriter) {},
+			wantStatus: http.StatusOK,
+			wantBytes:  0,
+		},
+		{
+			name: "body only",
+			write: func(w http.ResponseWriter) {
+				_, _ = w.Write([]byte("hello"))
+			},
+			wantStatus: http.StatusOK,
+			wantBytes:  5,
+		},
+		{
+			name: "status and body",
+			write: func(w http.ResponseWriter) {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte("not "))
+				_, _ = w.Write([]byte("found"))
+			},
+			wantStatus: http.StatusNotFound,
+			wantBytes:  9,
+		},
+		{
+			name: "status twice keeps the first",
+			write: func(w http.ResponseWriter) {
+				w.WriteHeader(http.StatusCreated)
+				w.WriteHeader(http.StatusInternalServerError)
+			},
+			wantStatus: http.StatusCreated,
+			wantBytes:  0,
+		},
+		{
+			name: "status after body is ignored",
+			write: func(w http.ResponseWriter) {
+				_, _ = w.Write([]byte("hello"))
+				w.WriteHeader(http.StatusInternalServerError)
+			},
+			wantStatus: http.StatusOK,
+			wantBytes:  5,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			sw := &statusWriter{ResponseWriter: rec, status: http.StatusOK}
+
+			tt.write(sw)
+
+			if sw.status != tt.wantStatus {
+				t.Errorf("status = %d, want %d", sw.status, tt.wantStatus)
+			}
+			if sw.bytes != tt.wantBytes {
+				t.Errorf("bytes = %d, want %d", sw.bytes, tt.wantBytes)
+			}
+
+			// What is logged must match what the client gets.
+			if rec.Code != tt.wantStatus {
+				t.Errorf("recorded status = %d, want %d", rec.Code, tt.wantStatus)
+			}
+			if rec.Body.Len() != tt.wantBytes {
+				t.Errorf("recorded body has %d bytes, want %d", rec.Body.Len(), tt.wantBytes)
+			}
+		})
+	}
+}
+
+func TestStatusWriterUnwrap(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sw := &statusWriter{ResponseWriter: rec, status: http.StatusOK}
+
+	if got := sw.Unwrap(); got != rec {
+		t.Errorf("Unwrap() = %v, want the wrapped ResponseWriter", got)
+	}
+
+	// statusWriter has no Flush method: ResponseController finds the
+	// recorder's through Unwrap.
+	if err := http.NewResponseController(sw).Flush(); err != nil {
+		t.Errorf("Flush through ResponseController: %v", err)
+	}
+	if !rec.Flushed {
+		t.Error("the wrapped ResponseWriter was not flushed")
+	}
+}
+
+func TestAccessLevel(t *testing.T) {
+	tests := []struct {
+		path   string
+		status int
+		want   slog.Level
+	}{
+		{"/", http.StatusOK, slog.LevelInfo},
+		{"/rows", http.StatusOK, slog.LevelInfo},
+		{"/export", http.StatusOK, slog.LevelInfo},
+		{"/static/app.css", http.StatusOK, slog.LevelDebug},
+		{"/static/app.css", http.StatusNotModified, slog.LevelDebug},
+		{"/static/missing.js", http.StatusNotFound, slog.LevelWarn}, // 4xx beats /static/
+		{"/nope", http.StatusNotFound, slog.LevelWarn},
+		{"/", http.StatusMethodNotAllowed, slog.LevelWarn},
+		{"/rows", http.StatusInternalServerError, slog.LevelError},
+		{"/static/app.css", http.StatusInternalServerError, slog.LevelError}, // 5xx beats /static/
+		{"/staticx", http.StatusOK, slog.LevelInfo},                          // only the /static/ directory
+	}
+
+	for _, tt := range tests {
+		if got := accessLevel(tt.path, tt.status); got != tt.want {
+			t.Errorf("accessLevel(%q, %d) = %v, want %v", tt.path, tt.status, got, tt.want)
+		}
+	}
+}
+
+// serveLogged sends req through the access log middleware wrapped
+// around h, with a logger enabled from level up, and returns the
+// decoded log lines.
+func serveLogged(t *testing.T, level slog.Level, h http.Handler, req *http.Request) []map[string]any {
+	t.Helper()
+
+	logger, buf := newBufferLogger(level)
+	s := newServer(newTestTable(), "test.csv", logger)
+
+	s.accessLog(h).ServeHTTP(httptest.NewRecorder(), req)
+
+	return logLines(t, buf)
+}
+
+// createdHandler replies 201 with a 5-byte body.
+var createdHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusCreated)
+	_, _ = w.Write([]byte("hello"))
+})
+
+func TestAccessLog(t *testing.T) {
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/rows?q=secret", http.NoBody)
+	req.Header.Set("HX-Request", "true")
+
+	lines := serveLogged(t, slog.LevelInfo, createdHandler, req)
+	if len(lines) != 1 {
+		t.Fatalf("got %d log lines, want 1: %v", len(lines), lines)
+	}
+
+	line := lines[0]
+
+	// JSON numbers decode as float64.
+	want := map[string]any{
+		"level":  "INFO",
+		"msg":    "request",
+		"method": "GET",
+		"path":   "/rows",
+		"status": float64(http.StatusCreated),
+		"bytes":  float64(5),
+		"htmx":   true,
+		"remote": "192.0.2.1:1234", // set by httptest.NewRequestWithContext
+	}
+	for k, v := range want {
+		if line[k] != v {
+			t.Errorf("%s = %v (%T), want %v (%T)", k, line[k], line[k], v, v)
+		}
+	}
+
+	if d, ok := line["duration"].(float64); !ok || d < 0 {
+		t.Errorf("duration = %v, want a non-negative number of nanoseconds", line["duration"])
+	}
+	if q, ok := line["query"]; ok {
+		t.Errorf("query = %v logged at Info level; it may hold user data", q)
+	}
+}
+
+func TestAccessLogNotHTMX(t *testing.T) {
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
+
+	lines := serveLogged(t, slog.LevelInfo, createdHandler, req)
+	if len(lines) != 1 {
+		t.Fatalf("got %d log lines, want 1: %v", len(lines), lines)
+	}
+	if lines[0]["htmx"] != false {
+		t.Errorf("htmx = %v, want false", lines[0]["htmx"])
+	}
+}
+
+func TestAccessLogQueryAtDebug(t *testing.T) {
+	tests := []struct {
+		target    string
+		wantQuery any // nil means the key must be absent
+	}{
+		{"/rows?q=secret&f.rama=dev", "q=secret&f.rama=dev"},
+		{"/rows", nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.target, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tt.target, http.NoBody)
+
+			lines := serveLogged(t, slog.LevelDebug, createdHandler, req)
+			if len(lines) != 1 {
+				t.Fatalf("got %d log lines, want 1: %v", len(lines), lines)
+			}
+
+			got, ok := lines[0]["query"]
+			if tt.wantQuery == nil {
+				if ok {
+					t.Errorf("query = %v, want no query key", got)
+				}
+				return
+			}
+			if got != tt.wantQuery {
+				t.Errorf("query = %v, want %v", got, tt.wantQuery)
+			}
+		})
+	}
+}
+
+func TestAccessLogSkipsDisabledLevels(t *testing.T) {
+	css := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("body {}"))
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/static/app.css", http.NoBody)
+
+	if lines := serveLogged(t, slog.LevelInfo, css, req); len(lines) != 0 {
+		t.Errorf("got %d log lines at Info level for /static/, want 0: %v", len(lines), lines)
+	}
+}
+
+func TestRoutesLogRequests(t *testing.T) {
+	logger, buf := newBufferLogger(slog.LevelInfo)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/nope", http.NoBody)
+
+	newServer(newTestTable(), "test.csv", logger).routes().ServeHTTP(httptest.NewRecorder(), req)
+
+	lines := logLines(t, buf)
+	if len(lines) != 1 {
+		t.Fatalf("got %d log lines, want 1: %v", len(lines), lines)
+	}
+	if lines[0]["level"] != "WARN" || lines[0]["status"] != float64(http.StatusNotFound) {
+		t.Errorf("line = %v, want level=WARN status=404", lines[0])
 	}
 }
