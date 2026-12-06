@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
 	"log/slog"
+	"strings"
 	"testing"
 )
 
@@ -46,4 +48,87 @@ func logLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
 	}
 
 	return lines
+}
+
+func TestNewLogger(t *testing.T) {
+	tests := []struct {
+		format string
+		check  func(t *testing.T, buf *bytes.Buffer)
+	}{
+		{"text", func(t *testing.T, buf *bytes.Buffer) {
+			t.Helper()
+
+			out := buf.String()
+			for _, want := range []string{"level=INFO", "msg=hello", "k=v"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("output %q does not contain %q", out, want)
+				}
+			}
+		}},
+		{"json", func(t *testing.T, buf *bytes.Buffer) {
+			t.Helper()
+
+			lines := logLines(t, buf)
+			if len(lines) != 1 {
+				t.Fatalf("got %d log lines, want 1: %v", len(lines), lines)
+			}
+
+			line := lines[0]
+			if line["level"] != "INFO" || line["msg"] != "hello" || line["k"] != "v" {
+				t.Errorf("line = %v, want level=INFO msg=hello k=v", line)
+			}
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.format, func(t *testing.T) {
+			var buf bytes.Buffer
+
+			logger, err := newLogger(&buf, slog.LevelInfo, tt.format)
+			if err != nil {
+				t.Fatalf("newLogger: %v", err)
+			}
+
+			logger.Info("hello", "k", "v")
+			tt.check(t, &buf)
+		})
+	}
+}
+
+func TestNewLoggerLevel(t *testing.T) {
+	levels := []slog.Level{slog.LevelDebug, slog.LevelInfo, slog.LevelWarn, slog.LevelError}
+
+	for _, minLevel := range levels {
+		t.Run(minLevel.String(), func(t *testing.T) {
+			logger, err := newLogger(io.Discard, minLevel, "text")
+			if err != nil {
+				t.Fatalf("newLogger: %v", err)
+			}
+
+			for _, l := range levels {
+				if got, want := logger.Enabled(t.Context(), l), l >= minLevel; got != want {
+					t.Errorf("Enabled(%v) = %v, want %v", l, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestNewLoggerInvalidFormat(t *testing.T) {
+	for _, format := range []string{"xml", "", "JSON"} {
+		t.Run(format, func(t *testing.T) {
+			var buf bytes.Buffer
+
+			logger, err := newLogger(&buf, slog.LevelInfo, format)
+			if err == nil {
+				t.Fatal("newLogger returned no error")
+			}
+			if logger != nil {
+				t.Error("newLogger returned a logger along with the error")
+			}
+			if buf.Len() != 0 {
+				t.Errorf("newLogger wrote %q", buf.String())
+			}
+		})
+	}
 }

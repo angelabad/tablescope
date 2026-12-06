@@ -4,6 +4,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -12,21 +13,30 @@ import (
 )
 
 var (
-	csvPath = flag.String("csv", "", "CSV file to load (required)")
-	addr    = flag.String("addr", ":8080", "TCP address to listen on")
+	csvPath   = flag.String("csv", "", "CSV file to load (required)")
+	addr      = flag.String("addr", ":8080", "TCP address to listen on")
+	logFormat = flag.String("log-format", "text", "log format: text or json")
 )
 
 func main() {
+	var logLevel slog.Level
+
+	flag.TextVar(&logLevel, "log-level", slog.LevelInfo, "minimum log level: debug, info, warn or error")
 	flag.Parse()
 	if *csvPath == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
 
-	// Text to stderr at Info level until the -log-level and
-	// -log-format flags exist. SetDefault also routes the log
-	// package and slog's top-level functions through it.
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	logger, err := newLogger(os.Stderr, logLevel, *logFormat)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "-log-format: %v\n", err)
+		flag.Usage()
+		os.Exit(2)
+	}
+
+	// SetDefault also routes the log package and slog's top-level
+	// functions through logger.
 	slog.SetDefault(logger)
 
 	table, err := LoadCSV(*csvPath)
@@ -37,8 +47,8 @@ func main() {
 
 	logger.Info("loaded CSV", "file", *csvPath, "rows", len(table.Rows), "columns", table.Columns)
 
-	// net/http logs recovered panics and connection errors here;
-	// without it they would go through the default logger at Info.
+	// ErrorLog: net/http logs recovered panics and connection errors
+	// there; without it they would go through the default logger at Info.
 	srv := &http.Server{
 		Addr:              *addr,
 		Handler:           newServer(table, filepath.Base(*csvPath), logger).routes(),
