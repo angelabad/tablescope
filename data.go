@@ -20,10 +20,18 @@ type Table struct {
 // groupSeparator joins the values that Group merges into one cell.
 const groupSeparator = ", "
 
-// ParseCSV reads a CSV with a header line from r.
+// CSVOptions controls how ParseCSV reads a CSV.
+// The zero value reads a comma-separated file.
+type CSVOptions struct {
+	Separator rune // field separator; 0 means a comma
+}
+
+// ParseCSV reads a CSV with a header line from r, splitting fields
+// with opts.Separator (a comma if it is 0).
 // Every row must have the same number of fields as the header.
-func ParseCSV(r io.Reader) (*Table, error) {
+func ParseCSV(r io.Reader, opts CSVOptions) (*Table, error) {
 	reader := csv.NewReader(r)
+	reader.Comma = cmp.Or(opts.Separator, ',')
 
 	headers, err := reader.Read()
 	if errors.Is(err, io.EOF) {
@@ -53,15 +61,15 @@ func ParseCSV(r io.Reader) (*Table, error) {
 	return table, nil
 }
 
-// LoadCSV opens the file at path and parses it with ParseCSV.
-func LoadCSV(path string) (*Table, error) {
+// LoadCSV opens the file at path and parses it with ParseCSV and opts.
+func LoadCSV(path string, opts CSVOptions) (*Table, error) {
 	file, err := os.Open(path) //nolint:gosec // G304: path comes from the -csv flag, set by the user running the CLI
 	if err != nil {
 		return nil, err // os.Open already includes the path in the message
 	}
 	defer file.Close()
 
-	return ParseCSV(file)
+	return ParseCSV(file, opts)
 }
 
 // WriteCSV writes the table to w as CSV, header line first.

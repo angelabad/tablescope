@@ -39,7 +39,7 @@ func main() {
 	// functions through logger.
 	slog.SetDefault(logger)
 
-	table, err := LoadCSV(*csvPath)
+	table, err := LoadCSV(*csvPath, CSVOptions{})
 	if err != nil {
 		logger.Error("loading CSV", "file", *csvPath, "err", err)
 		os.Exit(1)

@@ -3,6 +3,9 @@ package main
 import (
 	"encoding/csv"
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -60,7 +63,7 @@ func TestParseCSV(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			table, err := ParseCSV(strings.NewReader(tt.input))
+			table, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{})
 
 			if tt.anyErr || tt.wantErr != nil {
 				if err == nil {
@@ -82,6 +85,110 @@ func TestParseCSV(t *testing.T) {
 				t.Errorf("rows = %d, want %d", len(table.Rows), tt.wantRows)
 			}
 		})
+	}
+}
+
+// TestParseCSVSeparator checks that a separator set in the options is
+// used as is, whatever the content looks like.
+func TestParseCSVSeparator(t *testing.T) {
+	tests := []struct {
+		name        string
+		separator   rune
+		input       string
+		wantColumns []string
+		wantRows    int
+		wantErr     bool
+	}{
+		{
+			name:        "semicolon",
+			separator:   ';',
+			input:       "repo;branch\napp;master\n",
+			wantColumns: []string{"repo", "branch"},
+			wantRows:    1,
+		},
+		{
+			name:        "tab",
+			separator:   '\t',
+			input:       "repo\tbranch\napp\tmaster\n",
+			wantColumns: []string{"repo", "branch"},
+			wantRows:    1,
+		},
+		{
+			name:        "pipe",
+			separator:   '|',
+			input:       "repo|branch\napp|master\n",
+			wantColumns: []string{"repo", "branch"},
+			wantRows:    1,
+		},
+		{
+			name:        "forced comma wins over the content",
+			separator:   ',',
+			input:       "repo;branch\napp;master\n",
+			wantColumns: []string{"repo;branch"},
+			wantRows:    1,
+		},
+		{
+			name:      "quote is not a valid separator",
+			separator: '"',
+			input:     "repo\"branch\n",
+			wantErr:   true,
+		},
+		{
+			name:      "newline is not a valid separator",
+			separator: '\n',
+			input:     "repo\nbranch\n",
+			wantErr:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{Separator: tt.separator})
+
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected an error, got nil")
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !slices.Equal(table.Columns, tt.wantColumns) {
+				t.Errorf("columns = %q, want %q", table.Columns, tt.wantColumns)
+			}
+			if len(table.Rows) != tt.wantRows {
+				t.Errorf("rows = %d, want %d", len(table.Rows), tt.wantRows)
+			}
+		})
+	}
+}
+
+func TestLoadCSV(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.csv")
+	if err := os.WriteFile(path, []byte("repo,branch\napp,master\nweb,develop\n"), 0o600); err != nil {
+		t.Fatalf("writing fixture: %v", err)
+	}
+
+	table, err := LoadCSV(path, CSVOptions{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	wantColumns := []string{"repo", "branch"}
+	if !slices.Equal(table.Columns, wantColumns) {
+		t.Errorf("columns = %q, want %q", table.Columns, wantColumns)
+	}
+	if len(table.Rows) != 2 {
+		t.Errorf("rows = %d, want 2", len(table.Rows))
+	}
+}
+
+func TestLoadCSVMissingFile(t *testing.T) {
+	_, err := LoadCSV(filepath.Join(t.TempDir(), "missing.csv"), CSVOptions{})
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("error = %v, want %v", err, fs.ErrNotExist)
 	}
 }
 
@@ -144,7 +251,7 @@ func TestWriteCSVRoundTrip(t *testing.T) {
 		t.Fatalf("writing: %v", err)
 	}
 
-	got, err := ParseCSV(strings.NewReader(buf.String()))
+	got, err := ParseCSV(strings.NewReader(buf.String()), CSVOptions{})
 	if err != nil {
 		t.Fatalf("parsing: %v", err)
 	}
