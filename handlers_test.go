@@ -61,6 +61,7 @@ func TestHandleIndex(t *testing.T) {
 		`<input type="search" name="f.rama"`,    // text filter for every column
 		`<span id="export"><a href="/export"`,   // export link, every row
 		"test.csv",                              // loaded file name in the header
+		`<link rel="icon" href="data:,">`,       // empty icon, no /favicon.ico request
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body does not contain %q", want)
