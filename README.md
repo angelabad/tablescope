@@ -15,43 +15,44 @@ reproduced with tablescope and a configuration file.
 
 ## Status
 
-Early development. **For now tablescope behaves exactly like fromscope**: it
-still expects fromscope's CSV format (see [Expected CSV format](#expected-csv-format)),
-and the generic features are being added step by step. What works today:
+Early development. tablescope loads any CSV file with a header row (see
+[Expected CSV format](#expected-csv-format)) and shows every row and column
+as they are. Nothing specific to fromscope's format is left: dropping rows,
+hiding columns and grouping will come back through the configuration file.
+What works today:
 
 - Loading a CSV file with a header row into memory.
-- Dropping rows whose `tiene_from` column is `no`, then hiding that column.
-- Serving the resulting table as a web page on `-addr` (default `:8080`).
+- Serving it as a web page on `-addr` (default `:8080`), with the file name
+  and the row counter in the header.
 - Filtering the table from the page, without reloading it (see [Filtering](#filtering)).
 - Sorting the table by any column (see [Sorting](#sorting)).
-- Grouping the rows that differ only in their branch (see [Grouping](#grouping)).
 - Exporting the rows on screen to CSV (see [Exporting](#exporting)).
 
 Planned:
 
-- Removing everything specific to fromscope's CSV format.
 - Reading CSV files from any source: UTF-8 BOM, and `,`, `;`, tab or `|`
   as separator, detected automatically.
 - Detecting each column's type (text, number, date) and whether it gets a
   text filter or a dropdown.
 - Sorting by type, so `9` comes before `10` and dates are in chronological order.
 - Pagination, for large files.
-- A configuration file to override what is detected: title, separator,
-  column types, filters and labels, hidden columns, excluded rows and grouping.
+- A configuration file to override what is detected: title, description,
+  separator, column types, filters and labels, hidden columns, excluded rows
+  and grouping (merging the rows that differ only in one column).
 
 ## Expected CSV format
 
 - First line is a header with the column names (surrounding spaces are trimmed).
 - Every row must have the same number of fields as the header.
-- A `tiene_from` column must exist; rows where it equals `no` are discarded,
-  and the column itself is not shown in the web view.
+- Fields are separated by commas; other separators are planned.
 
-Example:
+Any column names work. Example:
 
 ```csv
-repo,branch,tiene_from
-app,master,si
-app,develop,no
+name,city,score
+Ada,London,36
+Grace,New York,85
+Linus,Helsinki,56
 ```
 
 ## Usage
@@ -95,6 +96,10 @@ example to read the file from another path:
 docker run --rm -p 8080:8080 -v "$PWD:/data:ro" tablescope -csv /data/other.csv
 ```
 
+The page header shows the name of the file that was loaded, so with the
+first command it always says `data.csv`. To see the real name, mount the
+directory and pass `-csv`, as in the second command.
+
 ### Filtering
 
 The page has a global search box and a filter under each column header.
@@ -103,15 +108,14 @@ out of the total. A row is shown only if it matches every filter:
 
 - **Search box**: case-insensitive substring of any cell in the row.
 - **Column filters**: case-insensitive substring of that column.
-- **`rama` column**: a dropdown with its distinct values, matched exactly.
 
 The filtered rows are served by `GET /rows` as an HTML fragment, which the
 page calls through htmx. It takes the same criteria as query parameters, so
 it can also be used directly: `q` for the search, and `f.` followed by the
-column name for each column filter (for example `f.rama`):
+column name for each column filter (for example `f.city`):
 
 ```sh
-curl 'http://localhost:8080/rows?q=alpine&f.rama=master'
+curl 'http://localhost:8080/rows?q=ada&f.city=london'
 ```
 
 Empty parameters and unknown column names are ignored.
@@ -131,41 +135,23 @@ lowercase and `10` before `9`. Rows with equal values keep their CSV order.
 `dir` (`asc` or `desc`) for the direction. For example:
 
 ```sh
-curl 'http://localhost:8080/rows?f.rama=master&sort=repositorio&dir=desc'
+curl 'http://localhost:8080/rows?q=a&sort=score&dir=desc'
 ```
 
 An unknown column keeps the CSV order.
 
-### Grouping
-
-The **Group branches** switch merges the rows that are equal in every column
-except `rama` into a single row, whose `rama` cell lists their branches,
-sorted and without duplicates (for example `develop, main, master`). Rows that
-differ in any other column, such as `stage`, stay apart. The row counter then
-shows how many groups there are and how many rows they come from.
-
-Grouping is applied after the filters and before sorting: filters match the
-original rows, and sorting by `rama` compares the merged lists as text.
-
-`GET /rows` groups the rows when the `group` parameter is not empty:
-
-```sh
-curl 'http://localhost:8080/rows?group=on&q=alpine&sort=repositorio'
-```
-
 ### Exporting
 
 The **Export CSV** button downloads the rows exactly as the page shows them:
-filtered, grouped if the switch is on, and in the current order. The file is
-named `tablescope.csv`, has the same columns as the table and starts with a
-header line. Cell values are written as they are in the source CSV, and grouped
-`rama` cells keep their branch list (for example `"develop, main"`).
+filtered and in the current order. The file is named `tablescope.csv`, has
+the same columns as the table and starts with a header line. Cell values are
+written as they are in the source CSV.
 
 The download is served by `GET /export`, which takes the same query parameters
 as `GET /rows`:
 
 ```sh
-curl -o tablescope.csv 'http://localhost:8080/export?group=on&q=alpine&sort=repositorio&dir=desc'
+curl -o tablescope.csv 'http://localhost:8080/export?q=ada&sort=name&dir=desc'
 ```
 
 Without parameters it exports every row in CSV order.
