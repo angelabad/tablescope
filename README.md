@@ -27,6 +27,7 @@ What works today:
 - Filtering the table from the page, without reloading it (see [Filtering](#filtering)).
 - Sorting the table by any column (see [Sorting](#sorting)).
 - Exporting the rows on screen to CSV (see [Exporting](#exporting)).
+- Structured logs and an access log, as text or JSON (see [Logging](#logging)).
 
 Planned:
 
@@ -75,10 +76,12 @@ Then open <http://localhost:8080> in your browser.
 
 ### Flags
 
-| Flag    | Default | Description                         |
-|---------|---------|-------------------------------------|
-| `-csv`  | —       | CSV file to load (required)         |
-| `-addr` | `:8080` | TCP address to listen on            |
+| Flag          | Default | Description                                         |
+|---------------|---------|-----------------------------------------------------|
+| `-csv`        | —       | CSV file to load (required)                         |
+| `-addr`       | `:8080` | TCP address to listen on                            |
+| `-log-level`  | `info`  | Minimum log level: `debug`, `info`, `warn`, `error` |
+| `-log-format` | `text`  | Log format: `text` or `json`                        |
 
 ### Docker
 
@@ -99,6 +102,61 @@ docker run --rm -p 8080:8080 -v "$PWD:/data:ro" tablescope -csv /data/other.csv
 The page header shows the name of the file that was loaded, so with the
 first command it always says `data.csv`. To see the real name, mount the
 directory and pass `-csv`, as in the second command.
+
+### Logging
+
+tablescope logs to stderr, as `text` for reading in a terminal or as
+`json`, one object per line, for a log aggregator. Besides the startup
+messages, it logs one `request` line for every HTTP request when it
+ends, with these fields:
+
+| Field      | Description                                             |
+|------------|---------------------------------------------------------|
+| `method`   | HTTP method                                             |
+| `path`     | Requested path, without the query string                |
+| `status`   | Response status code                                    |
+| `bytes`    | Bytes of the response body                              |
+| `duration` | Time to serve the request (nanoseconds in JSON)         |
+| `htmx`     | Whether the page sent it through htmx (`HX-Request`)    |
+| `remote`   | Client address and port, as seen by the server          |
+| `query`    | Query string, only at `debug` level (see below)         |
+
+For example, the same request in each format:
+
+```text
+time=2026-12-06T18:57:20.913+01:00 level=INFO msg=request method=GET path=/rows status=200 bytes=586846 duration=5.95184ms htmx=true remote=127.0.0.1:59822
+```
+
+```json
+{"time":"2026-12-06T18:57:20.913+01:00","level":"INFO","msg":"request","method":"GET","path":"/rows","status":200,"bytes":586846,"duration":5951840,"htmx":true,"remote":"127.0.0.1:59822"}
+```
+
+`-log-level` sets the minimum level that is logged. Each level includes
+the ones above it:
+
+| Level   | What is logged                                                            |
+|---------|---------------------------------------------------------------------------|
+| `error` | 5xx responses, template errors and errors reported by `net/http` (panics) |
+| `warn`  | 4xx responses and responses that could not be written to the client       |
+| `info`  | Startup, and requests to `/`, `/rows` and `/export`                       |
+| `debug` | Static files under `/static/`, and the query string of each request       |
+
+The query string holds the user's searches and column filters, which may
+be internal data, so it is only logged at `debug` level. Keep that in
+mind before enabling it where the logs are shared or kept.
+
+The page asks for `/rows` each time you pause while typing in a filter,
+so at `info` level searching produces a burst of lines. Use
+`-log-level warn` to log only what went wrong.
+
+With Docker the logs go to `docker logs`. Since flags given after the
+image name replace the default ones, pass `-csv` as well when changing
+the log settings:
+
+```sh
+docker run --rm -p 8080:8080 -v "$PWD/file.csv:/data/data.csv:ro" \
+  tablescope -csv /data/data.csv -log-format json
+```
 
 ### Filtering
 
