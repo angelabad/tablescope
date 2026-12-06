@@ -25,12 +25,15 @@ var tmpl = template.Must(template.ParseFS(assets, "templates/*.html"))
 // Every field is set by newServer and only read afterwards,
 // so it is safe for concurrent requests.
 type server struct {
-	table *Table
+	table  *Table
+	source string // file name shown in the page header
 }
 
-// newServer returns a server that serves the given table.
-func newServer(t *Table) *server {
-	return &server{table: t}
+// newServer returns a server that serves the given table. source is
+// the name shown in the page header, usually the base name of the CSV
+// file; it is only displayed, never opened.
+func newServer(t *Table, source string) *server {
+	return &server{table: t, source: source}
 }
 
 // routes returns the HTTP handler with every route registered.
@@ -46,9 +49,12 @@ func (s *server) routes() http.Handler {
 }
 
 // handleIndex renders the full page: every row of the table plus the
-// search box and the column filters.
+// search box and the column filters and the file name in the header.
 func (s *server) handleIndex(w http.ResponseWriter, _ *http.Request) {
-	render(w, "index.html", s.results(nil))
+	v := s.results(nil)
+	v.Source = s.source
+
+	render(w, "index.html", v)
 }
 
 // handleRows renders only the rows that match the query parameters,
@@ -178,6 +184,7 @@ type view struct {
 	Total   int    // rows before filtering
 	Sort    Sort   // active sort order; the zero value means CSV order
 	Export  string // URL that downloads the rows as CSV
+	Source  string // file name shown in the header; only the full page uses it
 }
 
 // render executes the named template with data and writes it to w.

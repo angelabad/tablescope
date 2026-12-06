@@ -30,7 +30,7 @@ func serve(t *testing.T, table *Table, method, target string) *httptest.Response
 
 	req := httptest.NewRequestWithContext(t.Context(), method, target, http.NoBody)
 	rec := httptest.NewRecorder()
-	newServer(table).routes().ServeHTTP(rec, req)
+	newServer(table, "test.csv").routes().ServeHTTP(rec, req)
 
 	return rec
 }
@@ -59,6 +59,7 @@ func TestHandleIndex(t *testing.T) {
 		`<input type="search" name="f.repo"`,    // text filter for a regular column
 		`<input type="search" name="f.rama"`,    // text filter for every column
 		`<span id="export"><a href="/export"`,   // export link, every row
+		"test.csv",                              // loaded file name in the header
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body does not contain %q", want)
@@ -66,6 +67,9 @@ func TestHandleIndex(t *testing.T) {
 	}
 	if strings.Contains(body, "<script>alert(1)") {
 		t.Error("body contains unescaped HTML from a cell")
+	}
+	if strings.Contains(body, "Dockerfile") {
+		t.Error("full page describes Dockerfiles, want the loaded file name")
 	}
 	if strings.Contains(body, "<select") {
 		t.Error("full page has a dropdown filter, want a text filter for every column")
@@ -78,6 +82,22 @@ func TestHandleIndex(t *testing.T) {
 	}
 	if strings.Contains(body, `name="group"`) {
 		t.Error("full page has a group switch, want none")
+	}
+}
+
+// TestHandleIndexEscapesSource checks that the file name shown in the
+// header is escaped like any other value.
+func TestHandleIndexEscapesSource(t *testing.T) {
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
+	rec := httptest.NewRecorder()
+	newServer(newTestTable(), "<b>.csv").routes().ServeHTTP(rec, req)
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "&lt;b&gt;.csv") {
+		t.Error("body does not contain the escaped file name")
+	}
+	if strings.Contains(body, "<b>.csv") {
+		t.Error("body contains the file name unescaped")
 	}
 }
 
@@ -168,6 +188,9 @@ func TestHandleRows(t *testing.T) {
 			body := rec.Body.String()
 			if strings.Contains(body, "<html") {
 				t.Error("body contains the full page, want only the rows")
+			}
+			if strings.Contains(body, "test.csv") {
+				t.Error("body contains the file name, want it only in the full page")
 			}
 			if !strings.Contains(body, `id="count" hx-swap-oob="innerHTML"`) {
 				t.Error("body does not update the counter out of band")
