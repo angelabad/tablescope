@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"cmp"
 	"encoding/csv"
 	"errors"
@@ -27,10 +28,16 @@ type CSVOptions struct {
 }
 
 // ParseCSV reads a CSV with a header line from r, splitting fields
-// with opts.Separator (a comma if it is 0).
+// with opts.Separator (a comma if it is 0). A UTF-8 byte order mark
+// at the start of r is skipped.
 // Every row must have the same number of fields as the header.
 func ParseCSV(r io.Reader, opts CSVOptions) (*Table, error) {
-	reader := csv.NewReader(r)
+	br := bufio.NewReader(r)
+	if err := skipBOM(br); err != nil {
+		return nil, fmt.Errorf("reading CSV: %w", err)
+	}
+
+	reader := csv.NewReader(br)
 	reader.Comma = cmp.Or(opts.Separator, ',')
 
 	headers, err := reader.Read()
@@ -59,6 +66,27 @@ func ParseCSV(r io.Reader, opts CSVOptions) (*Table, error) {
 	}
 
 	return table, nil
+}
+
+// utf8BOM is the UTF-8 byte order mark that Excel and other Windows
+// tools write at the start of a file.
+const utf8BOM = "\xef\xbb\xbf"
+
+// skipBOM consumes a UTF-8 byte order mark at the start of r, if there
+// is one, and leaves r untouched otherwise. Input shorter than the mark
+// is not an error: it is left for the CSV parser to read.
+func skipBOM(r *bufio.Reader) error {
+	b, err := r.Peek(len(utf8BOM))
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+
+	if string(b) == utf8BOM {
+		_, err = r.Discard(len(utf8BOM))
+		return err
+	}
+
+	return nil
 }
 
 // LoadCSV opens the file at path and parses it with ParseCSV and opts.

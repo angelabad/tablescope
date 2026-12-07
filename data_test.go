@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestParseCSV(t *testing.T) {
@@ -162,6 +163,73 @@ func TestParseCSVSeparator(t *testing.T) {
 				t.Errorf("rows = %d, want %d", len(table.Rows), tt.wantRows)
 			}
 		})
+	}
+}
+
+// TestParseCSVBOM checks that a UTF-8 byte order mark at the start of
+// the file is dropped, so it doesn't end up in the first column name.
+func TestParseCSVBOM(t *testing.T) {
+	tests := []struct {
+		name        string
+		input       string
+		wantColumns []string
+		wantRows    [][]string
+	}{
+		{
+			name:        "BOM before the header",
+			input:       "\xef\xbb\xbfrepo,branch\napp,master\n",
+			wantColumns: []string{"repo", "branch"},
+			wantRows:    [][]string{{"app", "master"}},
+		},
+		{
+			name:        "BOM before a header with only spaces trimmed",
+			input:       "\xef\xbb\xbf repo , branch \napp,master\n",
+			wantColumns: []string{"repo", "branch"},
+			wantRows:    [][]string{{"app", "master"}},
+		},
+		{
+			name:        "BOM is only dropped at the start",
+			input:       "repo,branch\n\xef\xbb\xbfapp,master\n",
+			wantColumns: []string{"repo", "branch"},
+			wantRows:    [][]string{{"\xef\xbb\xbfapp", "master"}},
+		},
+		{
+			name:        "input shorter than a BOM",
+			input:       "a\n",
+			wantColumns: []string{"a"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !slices.Equal(table.Columns, tt.wantColumns) {
+				t.Errorf("columns = %q, want %q", table.Columns, tt.wantColumns)
+			}
+			if !slices.EqualFunc(table.Rows, tt.wantRows, slices.Equal) {
+				t.Errorf("rows = %q, want %q", table.Rows, tt.wantRows)
+			}
+		})
+	}
+}
+
+func TestParseCSVOnlyBOM(t *testing.T) {
+	if _, err := ParseCSV(strings.NewReader("\xef\xbb\xbf"), CSVOptions{}); err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+}
+
+// TestParseCSVReadError checks that an error from the reader is returned,
+// including one that happens while looking for the BOM.
+func TestParseCSVReadError(t *testing.T) {
+	errRead := errors.New("read failed")
+
+	_, err := ParseCSV(iotest.ErrReader(errRead), CSVOptions{})
+	if !errors.Is(err, errRead) {
+		t.Errorf("error = %v, want %v", err, errRead)
 	}
 }
 
