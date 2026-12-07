@@ -20,8 +20,14 @@ var (
 
 func main() {
 	var logLevel slog.Level
+	var separator rune
 
 	flag.TextVar(&logLevel, "log-level", slog.LevelInfo, "minimum log level: debug, info, warn or error")
+	flag.Func("separator", `field separator: one character or "tab" (default: comma)`, func(s string) error {
+		var err error
+		separator, err = parseSeparator(s)
+		return err
+	})
 	flag.Parse()
 	if *csvPath == "" {
 		flag.Usage()
@@ -39,7 +45,7 @@ func main() {
 	// functions through logger.
 	slog.SetDefault(logger)
 
-	table, err := LoadCSV(*csvPath, CSVOptions{})
+	table, err := LoadCSV(*csvPath, CSVOptions{Separator: separator})
 	if err != nil {
 		logger.Error("loading CSV", "file", *csvPath, "err", err)
 		os.Exit(1)

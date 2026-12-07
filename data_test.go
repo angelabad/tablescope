@@ -233,6 +233,48 @@ func TestParseCSVReadError(t *testing.T) {
 	}
 }
 
+func TestParseSeparator(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		want    rune
+		wantErr bool
+	}{
+		{name: "empty means not set", input: "", want: 0},
+		{name: "comma", input: ",", want: ','},
+		{name: "semicolon", input: ";", want: ';'},
+		{name: "pipe", input: "|", want: '|'},
+		{name: "tab character", input: "\t", want: '\t'},
+		{name: "tab by name", input: "tab", want: '\t'},
+		{name: "non-ASCII character", input: "¦", want: '¦'},
+		{name: "more than one character", input: ";;", wantErr: true},
+		{name: "quote", input: `"`, wantErr: true},
+		{name: "newline", input: "\n", wantErr: true},
+		{name: "carriage return", input: "\r", wantErr: true},
+		{name: "invalid UTF-8", input: "\xff", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseSeparator(tt.input)
+
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error, got %q", got)
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("separator = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoadCSV(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.csv")
 	if err := os.WriteFile(path, []byte("repo,branch\napp,master\nweb,develop\n"), 0o600); err != nil {

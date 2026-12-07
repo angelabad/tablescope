@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // Table holds the CSV contents in memory.
@@ -25,6 +26,30 @@ const groupSeparator = ", "
 // The zero value reads a comma-separated file.
 type CSVOptions struct {
 	Separator rune // field separator; 0 means a comma
+}
+
+// parseSeparator converts the text a user gives as field separator into
+// a rune for CSVOptions.Separator. An empty string returns 0 (not set)
+// and "tab" returns a tab. Anything else must be a single character that
+// encoding/csv accepts as separator: not a quote, \r, \n or invalid UTF-8.
+func parseSeparator(s string) (rune, error) {
+	switch s {
+	case "":
+		return 0, nil
+	case "tab":
+		return '\t', nil
+	}
+
+	if utf8.RuneCountInString(s) != 1 {
+		return 0, fmt.Errorf("%q is not a single character", s)
+	}
+
+	r, _ := utf8.DecodeRuneInString(s)
+	if r == '"' || r == '\r' || r == '\n' || r == utf8.RuneError {
+		return 0, fmt.Errorf("%q cannot be a separator", s)
+	}
+
+	return r, nil
 }
 
 // ParseCSV reads a CSV with a header line from r, splitting fields
