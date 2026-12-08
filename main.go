@@ -45,13 +45,19 @@ func main() {
 	// functions through logger.
 	slog.SetDefault(logger)
 
-	table, err := LoadCSV(*csvPath, CSVOptions{Separator: separator})
+	table, info, err := LoadCSV(*csvPath, CSVOptions{Separator: separator})
 	if err != nil {
 		logger.Error("loading CSV", "file", *csvPath, "err", err)
 		os.Exit(1)
 	}
 
-	logger.Info("loaded CSV", "file", *csvPath, "rows", len(table.Rows), "columns", table.Columns)
+	logger.Info("loaded CSV",
+		"file", *csvPath,
+		"rows", len(table.Rows),
+		"columns", table.Columns,
+		"separator", string(info.Separator),
+		"bom", info.BOM,
+	)
 
 	// ErrorLog: net/http logs recovered panics and connection errors
 	// there; without it they would go through the default logger at Info.

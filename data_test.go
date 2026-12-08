@@ -65,7 +65,7 @@ func TestParseCSV(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			table, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{})
+			table, _, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{})
 
 			if tt.anyErr || tt.wantErr != nil {
 				if err == nil {
@@ -145,7 +145,7 @@ func TestParseCSVSeparator(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			table, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{Separator: tt.separator})
+			table, _, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{Separator: tt.separator})
 
 			if tt.wantErr {
 				if err == nil {
@@ -203,7 +203,7 @@ func TestParseCSVBOM(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			table, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{})
+			table, _, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -218,7 +218,7 @@ func TestParseCSVBOM(t *testing.T) {
 }
 
 func TestParseCSVOnlyBOM(t *testing.T) {
-	if _, err := ParseCSV(strings.NewReader("\xef\xbb\xbf"), CSVOptions{}); err == nil {
+	if _, _, err := ParseCSV(strings.NewReader("\xef\xbb\xbf"), CSVOptions{}); err == nil {
 		t.Fatal("expected an error, got nil")
 	}
 }
@@ -228,7 +228,7 @@ func TestParseCSVOnlyBOM(t *testing.T) {
 func TestParseCSVReadError(t *testing.T) {
 	errRead := errors.New("read failed")
 
-	_, err := ParseCSV(iotest.ErrReader(errRead), CSVOptions{})
+	_, _, err := ParseCSV(iotest.ErrReader(errRead), CSVOptions{})
 	if !errors.Is(err, errRead) {
 		t.Errorf("error = %v, want %v", err, errRead)
 	}
@@ -366,7 +366,7 @@ func TestParseCSVDetectsSeparator(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			table, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{})
+			table, _, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -386,12 +386,12 @@ func TestParseCSVDetectsSeparator(t *testing.T) {
 func TestParseCSVDetectsWrongSeparator(t *testing.T) {
 	input := "\"name, surname\";age\nAda;36\n"
 
-	if _, err := ParseCSV(strings.NewReader(input), CSVOptions{}); err == nil {
+	if _, _, err := ParseCSV(strings.NewReader(input), CSVOptions{}); err == nil {
 		t.Fatal("expected an error, got nil")
 	}
 
 	// Forcing the separator is the way out.
-	table, err := ParseCSV(strings.NewReader(input), CSVOptions{Separator: ';'})
+	table, _, err := ParseCSV(strings.NewReader(input), CSVOptions{Separator: ';'})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -407,9 +407,53 @@ func TestParseCSVReadErrorAfterBOM(t *testing.T) {
 	errRead := errors.New("read failed")
 	r := io.MultiReader(strings.NewReader("repo"), iotest.ErrReader(errRead))
 
-	_, err := ParseCSV(r, CSVOptions{})
+	_, _, err := ParseCSV(r, CSVOptions{})
 	if !errors.Is(err, errRead) {
 		t.Errorf("error = %v, want %v", err, errRead)
+	}
+}
+
+// TestParseCSVInfo checks what ParseCSV reports about the file it read.
+func TestParseCSVInfo(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		opts  CSVOptions
+		want  CSVInfo
+	}{
+		{
+			name:  "detected comma, no BOM",
+			input: "repo,branch\napp,master\n",
+			want:  CSVInfo{Separator: ','},
+		},
+		{
+			name:  "detected semicolon with BOM",
+			input: "\xef\xbb\xbfrepo;branch\napp;master\n",
+			want:  CSVInfo{Separator: ';', BOM: true},
+		},
+		{
+			name:  "single column",
+			input: "repo\napp\n",
+			want:  CSVInfo{Separator: ','},
+		},
+		{
+			name:  "forced separator is reported as is",
+			input: "\xef\xbb\xbfrepo,branch\napp,master\n",
+			opts:  CSVOptions{Separator: '|'},
+			want:  CSVInfo{Separator: '|', BOM: true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, info, err := ParseCSV(strings.NewReader(tt.input), tt.opts)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if info != tt.want {
+				t.Errorf("info = %+v, want %+v", info, tt.want)
+			}
+		})
 	}
 }
 
@@ -419,7 +463,7 @@ func TestLoadCSV(t *testing.T) {
 		t.Fatalf("writing fixture: %v", err)
 	}
 
-	table, err := LoadCSV(path, CSVOptions{})
+	table, info, err := LoadCSV(path, CSVOptions{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -431,10 +475,13 @@ func TestLoadCSV(t *testing.T) {
 	if len(table.Rows) != 2 {
 		t.Errorf("rows = %d, want 2", len(table.Rows))
 	}
+	if want := (CSVInfo{Separator: ','}); info != want {
+		t.Errorf("info = %+v, want %+v", info, want)
+	}
 }
 
 func TestLoadCSVMissingFile(t *testing.T) {
-	_, err := LoadCSV(filepath.Join(t.TempDir(), "missing.csv"), CSVOptions{})
+	_, _, err := LoadCSV(filepath.Join(t.TempDir(), "missing.csv"), CSVOptions{})
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("error = %v, want %v", err, fs.ErrNotExist)
 	}
@@ -499,7 +546,7 @@ func TestWriteCSVRoundTrip(t *testing.T) {
 		t.Fatalf("writing: %v", err)
 	}
 
-	got, err := ParseCSV(strings.NewReader(buf.String()), CSVOptions{})
+	got, _, err := ParseCSV(strings.NewReader(buf.String()), CSVOptions{})
 	if err != nil {
 		t.Fatalf("parsing: %v", err)
 	}

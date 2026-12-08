@@ -29,6 +29,12 @@ type CSVOptions struct {
 	Separator rune // field separator; 0 means detect it from the header
 }
 
+// CSVInfo reports what ParseCSV found while reading a CSV.
+type CSVInfo struct {
+	Separator rune // separator used, given in CSVOptions or detected
+	BOM       bool // the file started with a UTF-8 byte order mark
+}
+
 // parseSeparator converts the text a user gives as field separator into
 // a rune for CSVOptions.Separator. An empty string returns 0 (not set)
 // and "tab" returns a tab. Anything else must be a single character that
@@ -57,17 +63,19 @@ func parseSeparator(s string) (rune, error) {
 // with opts.Separator or, if it is 0, with the one detected by
 // detectSeparator. A UTF-8 byte order mark at the start of r is skipped.
 // Every row must have the same number of fields as the header.
-func ParseCSV(r io.Reader, opts CSVOptions) (*Table, error) {
+// It also returns what it found: the separator used and whether there was a BOM.
+func ParseCSV(r io.Reader, opts CSVOptions) (*Table, CSVInfo, error) {
 	br := bufio.NewReader(r)
-	if err := skipBOM(br); err != nil {
-		return nil, fmt.Errorf("reading CSV: %w", err)
+	bom, err := skipBOM(br)
+	if err != nil {
+		return nil, CSVInfo{}, fmt.Errorf("reading CSV: %w", err)
 	}
 
 	sep := opts.Separator
 	if sep == 0 {
 		header, err := peekHeader(br)
 		if err != nil {
-			return nil, fmt.Errorf("detecting separator: %w", err)
+			return nil, CSVInfo{}, fmt.Errorf("detecting separator: %w", err)
 		}
 		sep = detectSeparator(header)
 	}
@@ -77,10 +85,10 @@ func ParseCSV(r io.Reader, opts CSVOptions) (*Table, error) {
 
 	headers, err := reader.Read()
 	if errors.Is(err, io.EOF) {
-		return nil, errors.New("CSV is empty")
+		return nil, CSVInfo{}, errors.New("CSV is empty")
 	}
 	if err != nil {
-		return nil, fmt.Errorf("reading header: %w", err)
+		return nil, CSVInfo{}, fmt.Errorf("reading header: %w", err)
 	}
 
 	for i := range headers {
@@ -95,33 +103,37 @@ func ParseCSV(r io.Reader, opts CSVOptions) (*Table, error) {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("reading rows: %w", err)
+			return nil, CSVInfo{}, fmt.Errorf("reading rows: %w", err)
 		}
 		table.Rows = append(table.Rows, row)
 	}
 
-	return table, nil
+	return table, CSVInfo{Separator: sep, BOM: bom}, nil
 }
 
 // utf8BOM is the UTF-8 byte order mark that Excel and other Windows
 // tools write at the start of a file.
 const utf8BOM = "\xef\xbb\xbf"
 
-// skipBOM consumes a UTF-8 byte order mark at the start of r, if there
-// is one, and leaves r untouched otherwise. Input shorter than the mark
-// is not an error: it is left for the CSV parser to read.
-func skipBOM(r *bufio.Reader) error {
+// skipBOM consumes a UTF-8 byte order mark at the start of r and reports
+// whether there was one; otherwise r is left untouched. Input shorter than
+// the mark is not an error: it is left for the CSV parser to read.
+func skipBOM(r *bufio.Reader) (bool, error) {
 	b, err := r.Peek(len(utf8BOM))
 	if err != nil && !errors.Is(err, io.EOF) {
-		return err
+		return false, err
 	}
 
 	if string(b) == utf8BOM {
 		_, err = r.Discard(len(utf8BOM))
-		return err
+		if err != nil {
+			return false, err
+		}
+
+		return true, nil
 	}
 
-	return nil
+	return false, nil
 }
 
 // separators are the field separators detectSeparator looks for,
@@ -159,11 +171,12 @@ func detectSeparator(header []byte) rune {
 	return best
 }
 
-// LoadCSV opens the file at path and parses it with ParseCSV and opts.
-func LoadCSV(path string, opts CSVOptions) (*Table, error) {
+// LoadCSV opens the file at path and parses it with ParseCSV and opts,
+// returning what ParseCSV returns.
+func LoadCSV(path string, opts CSVOptions) (*Table, CSVInfo, error) {
 	file, err := os.Open(path) //nolint:gosec // G304: path comes from the -csv flag, set by the user running the CLI
 	if err != nil {
-		return nil, err // os.Open already includes the path in the message
+		return nil, CSVInfo{}, err // os.Open already includes the path in the message
 	}
 	defer file.Close()
 
