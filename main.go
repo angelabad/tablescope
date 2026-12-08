@@ -23,7 +23,7 @@ func main() {
 	var separator rune
 
 	flag.TextVar(&logLevel, "log-level", slog.LevelInfo, "minimum log level: debug, info, warn or error")
-	flag.Func("separator", `field separator: one character or "tab" (default: comma)`, func(s string) error {
+	flag.Func("separator", `field separator: one character or "tab" (default: detect from the header)`, func(s string) error {
 		var err error
 		separator, err = parseSeparator(s)
 		return err

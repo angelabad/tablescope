@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"encoding/csv"
 	"errors"
@@ -23,9 +24,9 @@ type Table struct {
 const groupSeparator = ", "
 
 // CSVOptions controls how ParseCSV reads a CSV.
-// The zero value reads a comma-separated file.
+// The zero value detects the separator from the header line.
 type CSVOptions struct {
-	Separator rune // field separator; 0 means a comma
+	Separator rune // field separator; 0 means detect it from the header
 }
 
 // parseSeparator converts the text a user gives as field separator into
@@ -53,8 +54,8 @@ func parseSeparator(s string) (rune, error) {
 }
 
 // ParseCSV reads a CSV with a header line from r, splitting fields
-// with opts.Separator (a comma if it is 0). A UTF-8 byte order mark
-// at the start of r is skipped.
+// with opts.Separator or, if it is 0, with the one detected by
+// detectSeparator. A UTF-8 byte order mark at the start of r is skipped.
 // Every row must have the same number of fields as the header.
 func ParseCSV(r io.Reader, opts CSVOptions) (*Table, error) {
 	br := bufio.NewReader(r)
@@ -62,8 +63,17 @@ func ParseCSV(r io.Reader, opts CSVOptions) (*Table, error) {
 		return nil, fmt.Errorf("reading CSV: %w", err)
 	}
 
+	sep := opts.Separator
+	if sep == 0 {
+		header, err := peekHeader(br)
+		if err != nil {
+			return nil, fmt.Errorf("detecting separator: %w", err)
+		}
+		sep = detectSeparator(header)
+	}
+
 	reader := csv.NewReader(br)
-	reader.Comma = cmp.Or(opts.Separator, ',')
+	reader.Comma = sep
 
 	headers, err := reader.Read()
 	if errors.Is(err, io.EOF) {
@@ -112,6 +122,41 @@ func skipBOM(r *bufio.Reader) error {
 	}
 
 	return nil
+}
+
+// separators are the field separators detectSeparator looks for,
+// in order of preference when two appear the same number of times.
+var separators = []rune{',', ';', '\t', '|'}
+
+// peekHeader returns the first line of r, without its line break,
+// and leaves r untouched. Only the bytes that fit in r's buffer are
+// looked at, so a very long line is cut.
+func peekHeader(r *bufio.Reader) ([]byte, error) {
+	buf, err := r.Peek(r.Size())
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+
+	header, _, _ := bytes.Cut(buf, []byte("\n"))
+
+	return header, nil
+}
+
+// detectSeparator returns the separator that appears most often in
+// header. Ties go to the earliest in separators, and a header without
+// any of them (a single column) gets a comma.
+func detectSeparator(header []byte) rune {
+	best, bestCount := ',', 0
+
+	for _, sep := range separators {
+		n := bytes.Count(header, []byte(string(sep)))
+
+		if n > bestCount {
+			best, bestCount = sep, n
+		}
+	}
+
+	return best
 }
 
 // LoadCSV opens the file at path and parses it with ParseCSV and opts.

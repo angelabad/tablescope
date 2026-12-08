@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/csv"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -272,6 +273,143 @@ func TestParseSeparator(t *testing.T) {
 				t.Errorf("separator = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDetectSeparator(t *testing.T) {
+	tests := []struct {
+		name   string
+		header string
+		want   rune
+	}{
+		{name: "comma", header: "repo,branch,image", want: ','},
+		{name: "semicolon", header: "repo;branch;image", want: ';'},
+		{name: "tab", header: "repo\tbranch\timage", want: '\t'},
+		{name: "pipe", header: "repo|branch|image", want: '|'},
+		{name: "most frequent wins", header: "repo;branch;size, MB", want: ';'},
+		{name: "tie keeps the order of the list", header: "repo,branch;image", want: ','},
+		{name: "no separator means comma", header: "repo", want: ','},
+		{name: "empty header means comma", header: "", want: ','},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := detectSeparator([]byte(tt.header)); got != tt.want {
+				t.Errorf("separator = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestParseCSVDetectsSeparator checks that ParseCSV detects the separator
+// from the header line when the options don't set one.
+func TestParseCSVDetectsSeparator(t *testing.T) {
+	tests := []struct {
+		name        string
+		input       string
+		wantColumns []string
+		wantRows    [][]string
+	}{
+		{
+			name:        "comma",
+			input:       "repo,branch\napp,master\n",
+			wantColumns: []string{"repo", "branch"},
+			wantRows:    [][]string{{"app", "master"}},
+		},
+		{
+			name:        "semicolon with decimal commas",
+			input:       "repo;size\napp;1,5\n",
+			wantColumns: []string{"repo", "size"},
+			wantRows:    [][]string{{"app", "1,5"}},
+		},
+		{
+			name:        "tab",
+			input:       "repo\tbranch\napp\tmaster\n",
+			wantColumns: []string{"repo", "branch"},
+			wantRows:    [][]string{{"app", "master"}},
+		},
+		{
+			name:        "pipe",
+			input:       "repo|branch\napp|master\n",
+			wantColumns: []string{"repo", "branch"},
+			wantRows:    [][]string{{"app", "master"}},
+		},
+		{
+			name:        "only the header line counts",
+			input:       "repo;branch\napp;a,b,c\n",
+			wantColumns: []string{"repo", "branch"},
+			wantRows:    [][]string{{"app", "a,b,c"}},
+		},
+		{
+			name:        "BOM and semicolon",
+			input:       "\xef\xbb\xbfrepo;branch\r\napp;master\r\n",
+			wantColumns: []string{"repo", "branch"},
+			wantRows:    [][]string{{"app", "master"}},
+		},
+		{
+			name:        "single column",
+			input:       "repo\napp\nweb\n",
+			wantColumns: []string{"repo"},
+			wantRows:    [][]string{{"app"}, {"web"}},
+		},
+		{
+			name:        "header only",
+			input:       "repo;branch\n",
+			wantColumns: []string{"repo", "branch"},
+		},
+		{
+			name:        "header without a final newline",
+			input:       "repo|branch",
+			wantColumns: []string{"repo", "branch"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !slices.Equal(table.Columns, tt.wantColumns) {
+				t.Errorf("columns = %q, want %q", table.Columns, tt.wantColumns)
+			}
+			if !slices.EqualFunc(table.Rows, tt.wantRows, slices.Equal) {
+				t.Errorf("rows = %q, want %q", table.Rows, tt.wantRows)
+			}
+		})
+	}
+}
+
+// TestParseCSVDetectsWrongSeparator documents the known limit of looking
+// only at the header: a quoted name with another separator inside can
+// win. Parsing then fails instead of showing a wrong table.
+func TestParseCSVDetectsWrongSeparator(t *testing.T) {
+	input := "\"name, surname\";age\nAda;36\n"
+
+	if _, err := ParseCSV(strings.NewReader(input), CSVOptions{}); err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+
+	// Forcing the separator is the way out.
+	table, err := ParseCSV(strings.NewReader(input), CSVOptions{Separator: ';'})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := []string{"name, surname", "age"}
+	if !slices.Equal(table.Columns, want) {
+		t.Errorf("columns = %q, want %q", table.Columns, want)
+	}
+}
+
+// TestParseCSVReadErrorAfterBOM checks that a read error while looking
+// at the header line is returned.
+func TestParseCSVReadErrorAfterBOM(t *testing.T) {
+	errRead := errors.New("read failed")
+	r := io.MultiReader(strings.NewReader("repo"), iotest.ErrReader(errRead))
+
+	_, err := ParseCSV(r, CSVOptions{})
+	if !errors.Is(err, errRead) {
+		t.Errorf("error = %v, want %v", err, errRead)
 	}
 }
 
