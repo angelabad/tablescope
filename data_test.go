@@ -20,7 +20,6 @@ func TestParseCSV(t *testing.T) {
 		wantColumns []string
 		wantRows    int
 		wantErr     error // nil = no error expected; checked with errors.Is
-		anyErr      bool  // true = any error is fine
 	}{
 		{
 			name:        "valid CSV",
@@ -47,9 +46,14 @@ func TestParseCSV(t *testing.T) {
 			wantRows:    1,
 		},
 		{
-			name:   "empty input",
-			input:  "",
-			anyErr: true,
+			name:    "empty input",
+			input:   "",
+			wantErr: ErrEmptyCSV,
+		},
+		{
+			name:    "only blank lines",
+			input:   "\n\r\n\n",
+			wantErr: ErrEmptyCSV,
 		},
 		{
 			name:    "row with extra field",
@@ -67,11 +71,8 @@ func TestParseCSV(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			table, _, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{})
 
-			if tt.anyErr || tt.wantErr != nil {
-				if err == nil {
-					t.Fatal("expected an error, got nil")
-				}
-				if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("expected error %v, got %v", tt.wantErr, err)
 				}
 				return
@@ -218,8 +219,29 @@ func TestParseCSVBOM(t *testing.T) {
 }
 
 func TestParseCSVOnlyBOM(t *testing.T) {
-	if _, _, err := ParseCSV(strings.NewReader("\xef\xbb\xbf"), CSVOptions{}); err == nil {
-		t.Fatal("expected an error, got nil")
+	_, _, err := ParseCSV(strings.NewReader("\xef\xbb\xbf"), CSVOptions{})
+	if !errors.Is(err, ErrEmptyCSV) {
+		t.Errorf("error = %v, want %v", err, ErrEmptyCSV)
+	}
+}
+
+func TestParseCSVUTF16(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+	}{
+		{name: "little endian", input: "\xff\xfer\x00e\x00p\x00o\x00"},
+		{name: "big endian", input: "\xfe\xff\x00r\x00e\x00p\x00o"},
+		{name: "only the mark", input: "\xff\xfe"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{})
+			if !errors.Is(err, ErrUTF16) {
+				t.Errorf("error = %v, want %v", err, ErrUTF16)
+			}
+		})
 	}
 }
 
@@ -452,6 +474,62 @@ func TestParseCSVInfo(t *testing.T) {
 			}
 			if info != tt.want {
 				t.Errorf("info = %+v, want %+v", info, tt.want)
+			}
+		})
+	}
+}
+
+// TestParseCSVFieldCountError checks that a row with the wrong number of
+// fields gives its line number and how many fields it has and should have.
+func TestParseCSVFieldCountError(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		wantLine int
+		wantText string
+	}{
+		{
+			name:     "missing field",
+			input:    "repo,branch\napp,master\nweb\n",
+			wantLine: 3,
+			wantText: "got 1, want 2",
+		},
+		{
+			name:     "extra field",
+			input:    "repo,branch\napp,master,extra\n",
+			wantLine: 2,
+			wantText: "got 3, want 2",
+		},
+		{
+			name:     "BOM and detected semicolon keep the line numbers",
+			input:    "\xef\xbb\xbfrepo;branch\napp;master\nweb;dev;x\n",
+			wantLine: 3,
+			wantText: "got 3, want 2",
+		},
+		{
+			name:     "multi-line quoted field counts its lines",
+			input:    "repo,notes\napp,\"one\ntwo\"\nweb\n",
+			wantLine: 4,
+			wantText: "got 1, want 2",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := ParseCSV(strings.NewReader(tt.input), CSVOptions{})
+			if !errors.Is(err, csv.ErrFieldCount) {
+				t.Fatalf("error = %v, want %v", err, csv.ErrFieldCount)
+			}
+
+			var perr *csv.ParseError
+			if !errors.As(err, &perr) {
+				t.Fatalf("error %v is not a *csv.ParseError", err)
+			}
+			if perr.Line != tt.wantLine {
+				t.Errorf("line = %d, want %d", perr.Line, tt.wantLine)
+			}
+			if !strings.Contains(err.Error(), tt.wantText) {
+				t.Errorf("error %q does not contain %q", err, tt.wantText)
 			}
 		})
 	}

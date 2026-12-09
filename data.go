@@ -59,6 +59,15 @@ func parseSeparator(s string) (rune, error) {
 	return r, nil
 }
 
+// Errors returned by ParseCSV, to be checked with errors.Is.
+var (
+	// ErrEmptyCSV means the input has no header line: it is empty,
+	// or only has a byte order mark or blank lines.
+	ErrEmptyCSV = errors.New("CSV is empty")
+	// ErrUTF16 means the input starts with a UTF-16 byte order mark.
+	ErrUTF16 = errors.New("UTF-16 is not supported, save the file as UTF-8")
+)
+
 // ParseCSV reads a CSV with a header line from r, splitting fields
 // with opts.Separator or, if it is 0, with the one detected by
 // detectSeparator. A UTF-8 byte order mark at the start of r is skipped.
@@ -85,7 +94,7 @@ func ParseCSV(r io.Reader, opts CSVOptions) (*Table, CSVInfo, error) {
 
 	headers, err := reader.Read()
 	if errors.Is(err, io.EOF) {
-		return nil, CSVInfo{}, errors.New("CSV is empty")
+		return nil, CSVInfo{}, ErrEmptyCSV
 	}
 	if err != nil {
 		return nil, CSVInfo{}, fmt.Errorf("reading header: %w", err)
@@ -101,6 +110,9 @@ func ParseCSV(r io.Reader, opts CSVOptions) (*Table, CSVInfo, error) {
 		row, err := reader.Read()
 		if errors.Is(err, io.EOF) {
 			break
+		}
+		if errors.Is(err, csv.ErrFieldCount) {
+			return nil, CSVInfo{}, fmt.Errorf("reading rows: %w: got %d, want %d", err, len(row), len(headers))
 		}
 		if err != nil {
 			return nil, CSVInfo{}, fmt.Errorf("reading rows: %w", err)
@@ -118,10 +130,15 @@ const utf8BOM = "\xef\xbb\xbf"
 // skipBOM consumes a UTF-8 byte order mark at the start of r and reports
 // whether there was one; otherwise r is left untouched. Input shorter than
 // the mark is not an error: it is left for the CSV parser to read.
+// A UTF-16 byte order mark returns ErrUTF16.
 func skipBOM(r *bufio.Reader) (bool, error) {
 	b, err := r.Peek(len(utf8BOM))
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err
+	}
+
+	if strings.HasPrefix(string(b), "\xff\xfe") || strings.HasPrefix(string(b), "\xfe\xff") {
+		return false, ErrUTF16
 	}
 
 	if string(b) == utf8BOM {
