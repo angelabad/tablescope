@@ -69,14 +69,21 @@ jobs:
 
       - name: Smoke test
         run: |
-          printf '%s\n' \
-            'name,city,score' \
-            'Ada,London,36' > "$RUNNER_TEMP/data.csv"
+          # UTF-8 BOM and semicolons, as Excel writes them: the export
+          # must come back with commas and without the BOM.
+          {
+            printf '\357\273\277'
+            printf '%s\n' \
+              'name;city;score' \
+              'Ada;London;36'
+          } > "$RUNNER_TEMP/data.csv"
           docker run -d --name tablescope -p 8080:8080 \
             -v "$RUNNER_TEMP/data.csv:/data/data.csv:ro" tablescope:ci
           curl -sSf --retry 5 --retry-connrefused --retry-delay 1 \
             http://localhost:8080/ | grep -q 'London'
-          curl -sSf http://localhost:8080/export | grep -qx 'Ada,London,36'
+          curl -sSf http://localhost:8080/export > "$RUNNER_TEMP/export.csv"
+          grep -qx 'name,city,score' "$RUNNER_TEMP/export.csv"
+          grep -qx 'Ada,London,36' "$RUNNER_TEMP/export.csv"
 
       - name: Logs on failure
         if: failure()
