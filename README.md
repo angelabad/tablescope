@@ -21,7 +21,10 @@ as they are. Nothing specific to fromscope's format is left: dropping rows,
 hiding columns and grouping will come back through the configuration file.
 What works today:
 
-- Loading a CSV file with a header row into memory.
+- Loading a CSV file with a header row into memory, as Excel and other
+  tools write it: UTF-8 with or without a byte order mark, and `,`, `;`,
+  tab or `|` as separator, detected from the header or set with
+  `-separator` (see [Separator](#separator)).
 - Serving it as a web page on `-addr` (default `:8080`), with the file name
   and the row counter in the header.
 - Filtering the table from the page, without reloading it (see [Filtering](#filtering)).
@@ -31,8 +34,6 @@ What works today:
 
 Planned:
 
-- Reading CSV files from any source: UTF-8 BOM, and `,`, `;`, tab or `|`
-  as separator, detected automatically.
 - Detecting each column's type (text, number, date) and whether it gets a
   text filter or a dropdown.
 - Sorting by type, so `9` comes before `10` and dates are in chronological order.
@@ -43,9 +44,23 @@ Planned:
 
 ## Expected CSV format
 
+- UTF-8 text, with or without a byte order mark (BOM). UTF-16 files, such
+  as Excel's "Unicode text" export, are rejected: save them as "CSV UTF-8"
+  instead.
 - First line is a header with the column names (surrounding spaces are trimmed).
-- Every row must have the same number of fields as the header.
-- Fields are separated by commas; other separators are planned.
+- Fields are separated by commas, semicolons, tabs or pipes (see
+  [Separator](#separator)).
+- Quoting follows the usual CSV rules: a field in double quotes can contain
+  separators and line breaks, and a quote inside it is written twice
+  (`"say ""hi"""`).
+- Every row must have the same number of fields as the header. Otherwise
+  loading stops and says where:
+
+  ```text
+  reading rows: record on line 3: wrong number of fields: got 1, want 2
+  ```
+
+- An empty file, or one with only blank lines, is an error.
 
 Any column names work. Example:
 
@@ -55,6 +70,35 @@ Ada,London,36
 Grace,New York,85
 Linus,Helsinki,56
 ```
+
+The same file as Excel saves it with a Spanish or German locale, where the
+comma is the decimal separator, is read the same way:
+
+```csv
+name;city;score
+Ada;London;36
+Grace;New York;85
+Linus;Helsinki;56
+```
+
+### Separator
+
+Unless `-separator` is given, tablescope counts commas, semicolons, tabs
+and pipes in the header line and uses the one that appears most often. On
+a tie, the first in that order wins. A header with none of them is read as
+a single column.
+
+Only the header is looked at, so a quoted column name that contains
+another separator can lead to the wrong choice, as in
+`"name, surname";age`. Loading then fails with a wrong number of fields;
+give the separator to fix it:
+
+```sh
+tablescope -csv file.csv -separator ';'
+```
+
+`-separator` takes a single character, or `tab`. The separator that was
+used is shown in the startup log (see [Logging](#logging)).
 
 ## Usage
 
@@ -79,6 +123,7 @@ Then open <http://localhost:8080> in your browser.
 | Flag          | Default | Description                                         |
 |---------------|---------|-----------------------------------------------------|
 | `-csv`        | —       | CSV file to load (required)                         |
+| `-separator`  | detect  | Field separator: one character or `tab`             |
 | `-addr`       | `:8080` | TCP address to listen on                            |
 | `-log-level`  | `info`  | Minimum log level: `debug`, `info`, `warn`, `error` |
 | `-log-format` | `text`  | Log format: `text` or `json`                        |
@@ -148,6 +193,11 @@ mind before enabling it where the logs are shared or kept.
 The page asks for `/rows` each time you pause while typing in a filter,
 so at `info` level searching produces a burst of lines. Use
 `-log-level warn` to log only what went wrong.
+
+At startup, the `loaded CSV` line also says which separator was used and
+whether the file started with a byte order mark, for example
+`separator=; bom=true`. Check it first if a table shows everything in a
+single column.
 
 With Docker the logs go to `docker logs`. Since flags given after the
 image name replace the default ones, pass `-csv` as well when changing
